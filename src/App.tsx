@@ -5,6 +5,7 @@ import MeetingList from './components/MeetingList';
 import MeetingDetails from './components/MeetingDetails';
 import Login from './components/Login';
 import { getTopicPrice } from './topics';
+import { meetingService, userService } from './services/api';
 
 import './index.css';
 
@@ -23,7 +24,7 @@ export type Meeting = {
   price: number;
 };
 
-export type User = { name: string; role: 'admin' | 'client' } | null;
+export type User = { id?: string; name: string; role: 'admin' | 'client' } | null;
 
 const STORAGE = 'smart_meetings_v1';
 
@@ -31,20 +32,30 @@ function App() {
   const [meetings, setMeetings] = useState<Meeting[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<User>(null);
+  const [loading, setLoading] = useState(true);
 
+  // Load meetings from API
   useEffect(() => {
-    const raw = localStorage.getItem(STORAGE);
-    if (raw) {
+    const loadMeetings = async () => {
       try {
-        const saved = JSON.parse(raw) as Meeting[];
-        setMeetings(saved.map(m => ({
+        const data = await meetingService.getAll();
+        setMeetings(data.map(m => ({
           ...m,
           owner: m.owner ?? m.client,
           price: m.price ?? getTopicPrice(m.topic),
         })));
-      } catch (error) { setMeetings([]); }
-    }
+      } catch (error) {
+        console.error('Failed to load meetings:', error);
+      } finally {
+        setLoading(false);
+      }
+    };
 
+    loadMeetings();
+  }, []);
+
+  // Load current user from localStorage (login state)
+  useEffect(() => {
     const userRaw = localStorage.getItem('smart_user_v1');
     if (userRaw) {
       try { setCurrentUser(JSON.parse(userRaw)); } catch (error) {}
@@ -64,43 +75,63 @@ function App() {
     setSelectedId(null);
   }
 
-  useEffect(() => {
-    localStorage.setItem(STORAGE, JSON.stringify(meetings));
-  }, [meetings]);
-
   type CreateMeetingData = Omit<Meeting, 'id' | 'notes' | 'summary' | 'owner' | 'ownerRole' | 'price'>;
 
-  function createMeeting(m: CreateMeetingData) {
+  async function createMeeting(m: CreateMeetingData) {
     if (!currentUser) return;
     const price = getTopicPrice(m.topic);
     const meeting: Meeting = {
       ...m,
-      id: Date.now().toString(),
+      id: '',
       notes: [],
       summary: undefined,
       owner: currentUser.name,
       ownerRole: currentUser.role,
       price,
     };
-    setMeetings(prev => [meeting, ...prev]);
-    setSelectedId(meeting.id);
+
+    const created = await meetingService.create(meeting);
+    if (created) {
+      setMeetings(prev => [created, ...prev]);
+      setSelectedId(created.id);
+    }
   }
 
-  function updateMeeting(id: string, patch: Partial<Meeting>) {
-    setMeetings(prev => prev.map(m => m.id === id ? { ...m, ...patch } : m));
+  async function updateMeeting(id: string, patch: Partial<Meeting>) {
+    const current = meetings.find(m => m.id === id);
+    if (!current) return;
+    
+    const updated = { ...current, ...patch };
+    const success = await meetingService.update(id, updated);
+    
+    if (success) {
+      setMeetings(prev => prev.map(m => m.id === id ? updated : m));
+    }
   }
 
-  function addNote(id: string, text: string) {
-    setMeetings(prev => prev.map(m => m.id === id ? { ...m, notes: [text, ...m.notes] } : m));
+  async function addNote(id: string, text: string) {
+    const current = meetings.find(m => m.id === id);
+    if (!current) return;
+    
+    const updated = { ...current, notes: [text, ...current.notes] };
+    const success = await meetingService.update(id, updated);
+    
+    if (success) {
+      setMeetings(prev => prev.map(m => m.id === id ? updated : m));
+    }
   }
 
-  function deleteMeeting(id: string) {
+  async function deleteMeeting(id: string) {
     const target = meetings.find(m => m.id === id);
     if (!target || !currentUser) return;
     const isOwner = target.owner === currentUser.name || (!target.owner && target.client === currentUser.name);
     if (currentUser.role !== 'admin' && !isOwner) return;
-    setMeetings(prev => prev.filter(m => m.id !== id));
-    if (selectedId === id) setSelectedId(null);
+    
+    const success = await meetingService.delete(id);
+    if (success) {
+      setMeetings(prev => prev.filter(m => m.id !== id));
+      if (selectedId === id) setSelectedId(null);
+    }
   }
 
   const selected = meetings.find(m => m.id === selectedId) ?? null;

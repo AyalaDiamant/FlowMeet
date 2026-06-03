@@ -1,18 +1,26 @@
 import React, { useState } from 'react';
 import type { Meeting, User } from '../App';
 
-export default function MeetingDetails({ meeting, onAddNote, onUpdate, currentUser }: { meeting: Meeting; onAddNote: (id: string, text: string) => void; onUpdate: (id: string, patch: Partial<Meeting>) => void; currentUser: User }) {
+export default function MeetingDetails({ meeting, onAddNote, onUpdate, currentUser }: { meeting: Meeting; onAddNote: (id: string, text: string) => Promise<void>; onUpdate: (id: string, patch: Partial<Meeting>) => Promise<void>; currentUser: User }) {
   const [note, setNote] = useState('');
+  const [loading, setLoading] = useState(false);
 
-  function submit(e?: React.FormEvent) {
+  async function submit(e?: React.FormEvent) {
     e?.preventDefault();
-    if (!note.trim()) return;
+    if (!note.trim() || loading) return;
     if (!currentUser || (currentUser.role !== 'admin' && meeting.owner !== currentUser.name)) { alert('אין הרשאה להוסיף נקודה זו'); return; }
-    onAddNote(meeting.id, note.trim());
-    setNote('');
+    setLoading(true);
+    try {
+      await onAddNote(meeting.id, note.trim());
+      setNote('');
+    } catch (error) {
+      console.error('Failed to add note:', error);
+    } finally {
+      setLoading(false);
+    }
   }
 
-  function markDelayed() {
+  async function markDelayed() {
     if (!currentUser || currentUser.role !== 'admin') {
       alert('רק מנהל יכול לעדכן עיכוב');
       return;
@@ -20,18 +28,32 @@ export default function MeetingDetails({ meeting, onAddNote, onUpdate, currentUs
     const minutes = prompt('כמה דקות יש האיחור?');
     if (!minutes || !minutes.trim()) return;
     const note = `תזכורת: היועץ מתעכב ב-${minutes.trim()} דקות`;
-    onUpdate(meeting.id, {
-      status: 'delayed',
-      delayReason: `${minutes.trim()} דקות`,
-      notes: [note, ...meeting.notes],
-    });
+    setLoading(true);
+    try {
+      await onUpdate(meeting.id, {
+        status: 'delayed',
+        delayReason: `${minutes.trim()} דקות`,
+        notes: [note, ...meeting.notes],
+      });
+    } catch (error) {
+      console.error('Failed to mark delayed:', error);
+    } finally {
+      setLoading(false);
+    }
   }
 
-  function generateSummary() {
+  async function generateSummary() {
     if (!currentUser) return;
     if (currentUser.role !== 'admin') { alert('רק מנהל יכול ליצור סיכום אוטומטי'); return; }
     const summary = meeting.notes.length ? `נקודות עיקריות:\n- ${meeting.notes.join('\n- ')}` : 'לא נרשמו נקודות.';
-    onUpdate(meeting.id, { summary, status: 'finished' });
+    setLoading(true);
+    try {
+      await onUpdate(meeting.id, { summary, status: 'finished' });
+    } catch (error) {
+      console.error('Failed to generate summary:', error);
+    } finally {
+      setLoading(false);
+    }
   }
 
   return (
@@ -44,8 +66,8 @@ export default function MeetingDetails({ meeting, onAddNote, onUpdate, currentUs
         <div style={{ textAlign: 'right' }}>
           <div style={{ fontSize: 13, color: '#6b7280' }}>{new Date(meeting.datetime).toLocaleString()}</div>
           <div style={{ marginTop: 8 }}>
-            {currentUser?.role === 'admin' && <button onClick={markDelayed} className="btn-ghost" style={{ marginRight: 8 }}>עדכון עיכוב</button>}
-            {currentUser?.role === 'admin' && meeting.status !== 'finished' && <button onClick={generateSummary} className="btn-primary">צור סיכום</button>}
+            {currentUser?.role === 'admin' && <button onClick={markDelayed} className="btn-ghost" style={{ marginRight: 8 }} disabled={loading}>עדכון עיכוב</button>}
+            {currentUser?.role === 'admin' && meeting.status !== 'finished' && <button onClick={generateSummary} className="btn-primary" disabled={loading}>{loading ? 'טוען...' : 'צור סיכום'}</button>}
           </div>
         </div>
       </div>
@@ -56,8 +78,8 @@ export default function MeetingDetails({ meeting, onAddNote, onUpdate, currentUs
         <h4 style={{ margin: '8px 0' }}>הערות היועץ</h4>
         {currentUser?.role === 'admin' ? (
           <form onSubmit={submit} style={{ display: 'flex', gap: 8 }}>
-            <input value={note} onChange={e => setNote(e.target.value)} placeholder="הוספת נקודה בזמן הפגישה" />
-            <button type="submit" className="btn-primary">הוסף</button>
+            <input value={note} onChange={e => setNote(e.target.value)} placeholder="הוספת נקודה בזמן הפגישה" disabled={loading} />
+            <button type="submit" className="btn-primary" disabled={loading}>{loading ? 'טוען...' : 'הוסף'}</button>
           </form>
         ) : (
           <div style={{ color: '#9ca3af', fontSize: 13 }}>רק מנהל יכול להוסיף נקודות בזמן הפגישה.</div>
